@@ -1130,7 +1130,7 @@ div[id^="adminTab"]:not(.hidden), div[id^="waliTab"]:not(.hidden), div[id^="keps
         <div class="bg-white rounded-2xl shadow-sm border p-6 space-y-4">
           <div>
             <h2 class="text-lg font-bold text-slate-800"><i class="fas fa-database text-primary-600 mr-2"></i>Backup Sheet Database</h2>
-            <p class="text-xs text-slate-500 mt-1">Salinan seluruh sheet database disimpan ke folder Google Drive pilihan Anda. Folder harus sudah dibagikan ke akun pemilik script dengan izin <b>Editor</b>. Karena salinan berisi seluruh data (termasuk akun pengguna), pastikan folder ini <b>hanya bisa diakses admin</b>.</p>
+            <p class="text-xs text-slate-500 mt-1">Seluruh isi sheet database disimpan sebagai file <b>JSON</b> ke folder Google Drive pilihan Anda. Folder harus sudah dibagikan ke akun pemilik script dengan izin <b>Editor</b>. Karena file backup berisi seluruh data (termasuk akun pengguna), pastikan folder ini <b>hanya bisa diakses admin</b>.</p>
           </div>
           <div class="p-4 bg-slate-50 rounded-xl border space-y-3">
             <label for="inputLinkFolderBackup" class="block text-xs font-semibold text-slate-600">Link Folder Google Drive</label>
@@ -1182,13 +1182,35 @@ div[id^="adminTab"]:not(.hidden), div[id^="waliTab"]:not(.hidden), div[id^="keps
             <div class="flex items-center justify-between gap-3">
               <div>
                 <h4 class="text-sm font-bold text-slate-800">Backup Manual</h4>
-                <p class="text-xs text-slate-500 mt-0.5">Buat salinan database sekarang juga.</p>
+                <p class="text-xs text-slate-500 mt-0.5">Buat file backup JSON database sekarang juga.</p>
               </div>
               <button id="btnBackupManual" onclick="jalankanBackupManual()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-xs font-bold shadow transition flex items-center space-x-1.5 whitespace-nowrap">
                 <i class="fas fa-cloud-arrow-up"></i><span>Backup Sekarang</span>
               </button>
             </div>
             <p id="backupTerakhirInfo" class="text-xs text-slate-500"></p>
+          </div>
+          <div class="p-4 bg-rose-50/60 rounded-xl border border-rose-200 space-y-3">
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <h4 class="text-sm font-bold text-slate-800"><i class="fas fa-clock-rotate-left text-rose-600 mr-1.5"></i>Pulihkan dari Backup JSON</h4>
+                <p class="text-xs text-slate-500 mt-0.5">Pilih file backup di folder Drive, lalu pilih sheet yang ingin dikembalikan. Data sheet terpilih akan <b>ditimpa</b>. Sebelum menimpa, aplikasi otomatis membuat backup pengaman (<i>_sebelum-pulih</i>).</p>
+              </div>
+              <button id="btnMuatDaftarBackup" onclick="muatDaftarBackupJson()" class="bg-slate-700 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-xs font-bold shadow transition flex items-center space-x-1.5 whitespace-nowrap">
+                <i class="fas fa-rotate"></i><span>Muat Daftar</span>
+              </button>
+            </div>
+            <select id="selectFileBackupJson" onchange="pilihFileBackupJson()" class="w-full border px-3 py-2 rounded-lg text-sm bg-white focus:ring-2 focus:ring-primary-500 hidden"></select>
+            <div id="restoreSheetBox" class="hidden space-y-2">
+              <p id="restoreInfoFile" class="text-xs text-slate-600"></p>
+              <div id="restoreSheetList" class="space-y-1.5"></div>
+              <div class="flex justify-end">
+                <button id="btnPulihkanBackup" onclick="jalankanPulihkanBackup()" class="bg-rose-600 hover:bg-rose-700 text-white px-4 py-2 rounded-lg text-xs font-bold shadow transition flex items-center space-x-1.5">
+                  <i class="fas fa-clock-rotate-left"></i><span>Pulihkan Sekarang</span>
+                </button>
+              </div>
+            </div>
+            <p id="restoreTerakhirInfo" class="text-xs text-slate-500"></p>
           </div>
         </div>
         <!-- Penilaian Presensi (dipindah dari tab Verifikasi) -->
@@ -4895,6 +4917,111 @@ div[id^="adminTab"]:not(.hidden), div[id^="waliTab"]:not(.hidden), div[id^="keps
         btn.disabled = false;
         alert('Gagal menyimpan: ' + (err && err.message ? err.message : err));
       }).saveBackupSettings({ link: link });
+    }
+
+
+    // ===== PULIHKAN DARI BACKUP JSON (REVISI 126) =====
+    function renderRestoreTerakhir(r) {
+      const el = document.getElementById('restoreTerakhirInfo');
+      if (!r) { el.textContent = ''; return; }
+      if (r.ok) {
+        el.className = 'text-xs text-emerald-700';
+        el.textContent = 'Pemulihan terakhir: ' + r.waktu + ' dari ' + r.file + ' (' + r.sheets + ').';
+      } else {
+        el.className = 'text-xs text-rose-600';
+        el.textContent = 'Pemulihan terakhir GAGAL pada ' + r.waktu + ': ' + (r.pesan || '');
+      }
+    }
+
+    function muatDaftarBackupJson() {
+      const btn = document.getElementById('btnMuatDaftarBackup');
+      const sel = document.getElementById('selectFileBackupJson');
+      btn.disabled = true;
+      showStatusBar('Membaca daftar file backup...', 40);
+      gsr().withSuccessHandler(res => {
+        hideStatusBar();
+        btn.disabled = false;
+        if (!res || !res.success) return alert((res && res.message) || 'Gagal memuat daftar backup.');
+        renderRestoreTerakhir(res.pulihTerakhir);
+        sel.innerHTML = '';
+        document.getElementById('restoreSheetBox').classList.add('hidden');
+        if (!res.daftar.length) {
+          sel.classList.add('hidden');
+          return alert('Belum ada file backup JSON di folder backup.');
+        }
+        const ph = document.createElement('option');
+        ph.value = ''; ph.textContent = '-- Pilih file backup (' + res.daftar.length + (res.jumlahTotal > res.daftar.length ? ' terbaru dari ' + res.jumlahTotal : '') + ') --';
+        sel.appendChild(ph);
+        res.daftar.forEach(f => {
+          const o = document.createElement('option');
+          o.value = f.id;
+          o.textContent = f.waktu + ' - ' + f.jenis + ' - ' + f.ukuranKB + ' KB';
+          sel.appendChild(o);
+        });
+        sel.classList.remove('hidden');
+      }).withFailureHandler(err => {
+        hideStatusBar();
+        btn.disabled = false;
+        alert('Gagal memuat daftar: ' + (err && err.message ? err.message : err));
+      }).getDaftarBackupJson();
+    }
+
+    function pilihFileBackupJson() {
+      const id = document.getElementById('selectFileBackupJson').value;
+      const box = document.getElementById('restoreSheetBox');
+      box.classList.add('hidden');
+      if (!id) return;
+      showStatusBar('Membaca isi file backup...', 40);
+      gsr().withSuccessHandler(res => {
+        hideStatusBar();
+        if (!res || !res.success) return alert((res && res.message) || 'File backup tidak bisa dibaca.');
+        document.getElementById('restoreInfoFile').textContent = res.nama + (res.dibuat ? ' (dibuat ' + res.dibuat + ')' : '');
+        const list = document.getElementById('restoreSheetList');
+        list.innerHTML = '';
+        res.sheets.forEach(s => {
+          const lab = document.createElement('label');
+          lab.className = 'flex items-center gap-2 text-xs text-slate-700 bg-white border rounded-lg px-3 py-2';
+          const cb = document.createElement('input');
+          cb.type = 'checkbox'; cb.value = s.nama; cb.checked = true; cb.className = 'restore-sheet-cb';
+          const sp = document.createElement('span');
+          sp.textContent = s.nama + ': ' + s.barisBackup + ' baris di backup, ' +
+            (s.barisSekarang === null ? 'sheet belum ada (akan dibuat)' : s.barisSekarang + ' baris saat ini');
+          lab.appendChild(cb); lab.appendChild(sp);
+          list.appendChild(lab);
+        });
+        box.classList.remove('hidden');
+      }).withFailureHandler(err => {
+        hideStatusBar();
+        alert('Gagal membaca file: ' + (err && err.message ? err.message : err));
+      }).getInfoBackupJson(id);
+    }
+
+    function jalankanPulihkanBackup() {
+      const id = document.getElementById('selectFileBackupJson').value;
+      if (!id) return alert('Pilih file backup dulu.');
+      const dipilih = Array.from(document.querySelectorAll('.restore-sheet-cb:checked')).map(c => c.value);
+      if (!dipilih.length) return alert('Pilih minimal satu sheet.');
+      let pesan = 'Data pada sheet berikut akan DITIMPA oleh isi backup:\n- ' + dipilih.join('\n- ') +
+        '\n\nBackup pengaman kondisi saat ini dibuat otomatis lebih dulu. Lanjutkan?';
+      if (dipilih.indexOf('Users') >= 0) pesan += '\n\nPerhatian: sheet Users ikut dipulihkan, jadi akun dan kata sandi kembali seperti saat backup.';
+      if (!confirm(pesan)) return;
+      const ketik = prompt('Ketik PULIHKAN (huruf besar) untuk memastikan:');
+      if (ketik === null) return;
+      if (ketik.trim() !== 'PULIHKAN') return alert('Teks konfirmasi tidak sesuai. Pemulihan dibatalkan.');
+      const btn = document.getElementById('btnPulihkanBackup');
+      btn.disabled = true;
+      showStatusBar('Memulihkan data, jangan tutup halaman ini...', 30);
+      gsr().withSuccessHandler(res => {
+        hideStatusBar();
+        btn.disabled = false;
+        if (res && res.pulihTerakhir) renderRestoreTerakhir(res.pulihTerakhir);
+        alert(res && res.message ? res.message : 'Selesai.');
+        if (res && res.success) loadBackupSettings();
+      }).withFailureHandler(err => {
+        hideStatusBar();
+        btn.disabled = false;
+        alert('Pemulihan gagal: ' + (err && err.message ? err.message : err));
+      }).pulihkanDariBackupJson({ fileId: id, sheets: dipilih, konfirmasi: 'PULIHKAN' });
     }
 
     function jalankanBackupManual() {
